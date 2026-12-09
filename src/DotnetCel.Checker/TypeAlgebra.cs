@@ -9,9 +9,8 @@ namespace DotnetCel.Checking;
 /// </summary>
 /// <remarks>
 /// Substitutions are mutable dictionaries keyed by type-param name. Unification updates them
-/// in-place and may rebind a type variable to <c>dyn</c> when two branches are not pairwise
-/// assignable — this matches cel-go's gradual typing behaviour, where mismatched ternary
-/// branches widen to <c>dyn</c> rather than producing a hard error.
+/// in-place and may rebind a type variable to <c>dyn</c> when two bindings are not pairwise
+/// assignable, unless they are distinct scalar kinds (see <see cref="Unify"/>).
 /// </remarks>
 internal static class TypeAlgebra
 {
@@ -160,41 +159,55 @@ internal static class TypeAlgebra
 
     /// <summary>
     /// Try to unify <paramref name="expected"/> against <paramref name="actual"/>, accumulating
-    /// type-parameter bindings into <paramref name="sub"/>. Conflicting bindings widen via
-    /// <see cref="MostGeneral"/> rather than failing — that's what makes <c>cond ? 1 : "x"</c>
-    /// resolve to <c>dyn</c> instead of producing an error.
+    /// type-parameter bindings into <paramref name="sub"/>. A second binding of the same type
+    /// parameter widens via <see cref="MostGeneral"/>, unless the two are distinct scalar kinds:
+    /// then there is no matching overload, so <c>'a' == 1</c> and <c>c ? 1 : 'x'</c> fail.
     /// </summary>
     public static bool Unify(CelType expected, CelType actual, IDictionary<string, CelType> sub)
     {
         if (expected is TypeParamType etp)
         {
-            BindTypeParam(etp.ParamName, Substitute(actual, sub), sub);
-            return true;
+            return BindTypeParam(etp.ParamName, Substitute(actual, sub), sub);
         }
         if (actual is TypeParamType atp)
         {
-            BindTypeParam(atp.ParamName, Substitute(expected, sub), sub);
-            return true;
+            return BindTypeParam(atp.ParamName, Substitute(expected, sub), sub);
         }
         return IsAssignable(expected, actual, sub);
     }
 
-    private static void BindTypeParam(string name, CelType value, IDictionary<string, CelType> sub)
+    private static bool BindTypeParam(string name, CelType value, IDictionary<string, CelType> sub)
     {
         // Occurs check — refuse any binding A := T(...A...). Such a binding would either be
         // identity (A := A) or self-referential (A := list(A)), both of which make Substitute
         // recurse forever.
         if (Occurs(name, value))
         {
-            return;
+            return true;
         }
         if (sub.TryGetValue(name, out var existing))
         {
+            if (AreDistinctScalarKinds(existing, value))
+            {
+                return false;
+            }
             sub[name] = MostGeneral(existing, value);
-            return;
+            return true;
         }
         sub[name] = value;
+        return true;
     }
+
+    /// <summary>
+    /// Two different primitive kinds, such as string and int. Numeric kinds (int, uint, double)
+    /// are not treated as distinct: the math extension's mixed numeric calls depend on that.
+    /// </summary>
+    private static bool AreDistinctScalarKinds(CelType a, CelType b) =>
+        a is PrimitiveType pa && b is PrimitiveType pb && pa.PrimKind != pb.PrimKind &&
+        !(IsNumeric(pa.PrimKind) && IsNumeric(pb.PrimKind));
+
+    private static bool IsNumeric(PrimitiveKind k) =>
+        k is PrimitiveKind.Int or PrimitiveKind.Uint or PrimitiveKind.Double;
 
     private static bool Occurs(string name, CelType type) => type switch
     {
