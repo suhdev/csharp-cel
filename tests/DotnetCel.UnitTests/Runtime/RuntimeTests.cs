@@ -99,6 +99,36 @@ public sealed class RuntimeTests
         Assert.Throws<CelEvaluationException>(() => Eval("true && (1 / 0 > 0)"));
     }
 
+    // A host can bind a non-bool (here b) to a variable declared bool.
+    private static readonly CelEnv BoolVars = CelEnv.NewBuilder()
+        .Variable("a", CelTypes.Bool)
+        .Variable("b", CelTypes.Bool)
+        .Build();
+
+    [Theory]
+    [InlineData("a && b", true)]
+    [InlineData("b && a", true)]
+    [InlineData("a || b", false)]
+    [InlineData("b || a", false)]
+    public void Logical_Operator_With_Non_Bool_Operand_Is_An_Error(string source, bool a)
+    {
+        foreach (var b in new object?[] { null, "yes", 1L })
+        {
+            Assert.Throws<CelEvaluationException>(() =>
+                Eval(source, new Dictionary<string, object?> { ["a"] = a, ["b"] = b }, BoolVars));
+        }
+    }
+
+    [Theory]
+    [InlineData("a && b", false)]
+    [InlineData("b && a", false)]
+    [InlineData("a || b", true)]
+    [InlineData("b || a", true)]
+    public void Logical_Operator_Absorbs_Non_Bool_Operand(string source, bool a)
+    {
+        Assert.Equal(a, Eval(source, new Dictionary<string, object?> { ["a"] = a, ["b"] = null }, BoolVars));
+    }
+
     [Fact]
     public void Ternary_Selects_Branch_Lazily()
     {

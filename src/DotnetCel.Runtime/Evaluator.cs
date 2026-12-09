@@ -345,7 +345,8 @@ public sealed class Evaluator
         if (rhs is ErrorValue) { return rhs; }
         if (lhs is UnknownValue) { return lhs; }
         if (rhs is UnknownValue) { return rhs; }
-        return CelValue.False;
+        if (lhs is BoolValue && rhs is BoolValue) { return CelValue.False; }
+        return NoMatchingOverload(Operators.LogicalOr, lhs, rhs);
     }
 
     private CelValue EvalAnd(CallExpr e, IActivation a)
@@ -358,8 +359,14 @@ public sealed class Evaluator
         if (rhs is ErrorValue) { return rhs; }
         if (lhs is UnknownValue) { return lhs; }
         if (rhs is UnknownValue) { return rhs; }
-        return CelValue.True;
+        if (lhs is BoolValue && rhs is BoolValue) { return CelValue.True; }
+        return NoMatchingOverload(Operators.LogicalAnd, lhs, rhs);
     }
+
+    // `&&` and `||` are defined on bool only; a non-bool operand that is not absorbed is
+    // no_matching_overload, as for any other function.
+    private static CelValue NoMatchingOverload(string op, CelValue lhs, CelValue rhs) =>
+        CelValue.Error($"no matching overload for {op}({lhs.Type.Name}, {rhs.Type.Name})");
 
     /// <summary>
     /// Optional select <c>e.?field</c>: returns <see cref="OptionalValue.Of"/> when the field

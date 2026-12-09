@@ -80,9 +80,9 @@ public sealed class CheckerTests
     }
 
     [Fact]
-    public void Ternary_Mixed_Branches_Widen_To_Dyn()
+    public void Ternary_Branches_Widen_To_Dyn_Only_Through_Dyn()
     {
-        Assert.Equal(CelTypes.Dyn, CheckOk("true ? 1 : \"x\"").Ast!.ResultType);
+        Assert.Equal(CelTypes.Dyn, CheckOk("true ? 1 : dyn(\"x\")").Ast!.ResultType);
     }
 
     [Fact]
@@ -166,6 +166,34 @@ public sealed class CheckerTests
     {
         var diag = CheckFail("nope_fn(1)").Diagnostics;
         Assert.Contains(diag, static d => d.Code == "CEL-2002");
+    }
+
+    // Spec: equality arguments must have the same type unless one is dyn; `A in list(A)` and
+    // `bool ? A : A` bind A the same way. cel-go refuses all of these.
+    [Theory]
+    [InlineData("'a' == 1")]
+    [InlineData("'a' != 1")]
+    [InlineData("true == 'yes'")]
+    [InlineData("1 in ['a']")]
+    [InlineData("true ? 1 : 'a'")]
+    public void Mismatched_Type_Param_Bindings_Report_No_Match(string source)
+    {
+        var diag = CheckFail(source).Diagnostics;
+        Assert.Contains(diag, static d => d.Code == "CEL-2003");
+    }
+
+    [Theory]
+    [InlineData("1 == 2")]
+    [InlineData("'a' in ['a', 'b']")]
+    [InlineData("[1] == [2]")]
+    [InlineData("{'k': 1} == {'k': 2}")]
+    [InlineData("dyn(1) == 'a'")]
+    [InlineData("null == null")]
+    [InlineData("1 == 1.0")]   // numeric kinds still unify; cel-go refuses this one
+    [InlineData("[1] == [1.0]")]
+    public void Matching_Type_Param_Bindings_Still_Check(string source)
+    {
+        CheckOk(source);
     }
 
     [Fact]
